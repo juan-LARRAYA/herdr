@@ -1682,3 +1682,98 @@ fn semantic_notifications_use_client_policy_and_stable_navigation_targets() {
     assert!(state.visible_notification.is_none());
     assert_eq!(state.pending_notifications.len(), 1);
 }
+
+#[test]
+fn agent_drag_reorders_tabs_inside_a_space_and_moves_spaces_across_them() {
+    let mut projected = snapshot();
+    let mut other = projected.workspaces[0].clone();
+    other.workspace_id = "ws_2".into();
+    other.number = 2;
+    other.focused = false;
+    projected.workspaces.push(other);
+    for (index, workspace_id) in [(1, "ws_1"), (2, "ws_1"), (3, "ws_1"), (4, "ws_2")] {
+        if index > 1 {
+            let mut tab = projected.tabs[0].clone();
+            tab.tab_id = format!("tab_{index}");
+            tab.workspace_id = workspace_id.into();
+            tab.number = index;
+            tab.focused = false;
+            projected.tabs.push(tab);
+        }
+        projected.agents.push(crate::protocol::ClientShellAgent {
+            pane_id: format!("pane_{index}"),
+            workspace_id: workspace_id.into(),
+            tab_id: format!("tab_{index}"),
+            name: Some(format!("agent-{index}")),
+            display_agent: None,
+            agent: Some("claude".into()),
+            title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
+            agent_status: AgentStatus::Idle,
+            state_change_seq: index as u64,
+            state_labels: Vec::new(),
+            tokens: Vec::new(),
+            focused: index == 1,
+        });
+    }
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+
+    let mut drag = |from: usize, to: usize| {
+        state.compose(106, 40).expect("agent panel");
+        let source = state.hits.agents[from].0;
+        let target = state.hits.agents[to].0;
+        let mut last = None;
+        for (kind, rect) in [
+            (MouseEventKind::Down(MouseButton::Left), source),
+            (MouseEventKind::Drag(MouseButton::Left), target),
+            (MouseEventKind::Up(MouseButton::Left), target),
+        ] {
+            if matches!(kind, MouseEventKind::Up(_)) && from != to {
+                let frame = state.compose(106, 40).expect("drop marker");
+                assert!(frame.cells.iter().any(|cell| cell.symbol == "▌"));
+            }
+            last = Some(state.handle_raw_events(vec![RawInputEvent::Mouse(
+                crossterm::event::MouseEvent {
+                    kind,
+                    column: rect.x + 2,
+                    row: rect.y,
+                    modifiers: KeyModifiers::empty(),
+                },
+            )]));
+        }
+        assert!(state.chrome_drag.is_none());
+        assert!(state.agent_press.is_none());
+        last.expect("release")
+            .actions
+            .into_iter()
+            .filter_map(|action| match action {
+                ClientShellAction::Endpoint { request, .. } => Some(request.method),
+                _ => None,
+            })
+            .next()
+    };
+
+    // Downwards: the agent ends up in the position of the one it was dropped on.
+    assert!(matches!(
+        drag(0, 2),
+        Some(crate::api::schema::Method::TabMove(params))
+            if params.tab_id == "tab_1" && params.insert_index == 3
+    ));
+    // Upwards.
+    assert!(matches!(
+        drag(2, 0),
+        Some(crate::api::schema::Method::TabMove(params))
+            if params.tab_id == "tab_3" && params.insert_index == 0
+    ));
+    // Across spaces the whole space moves.
+    assert!(matches!(
+        drag(3, 0),
+        Some(crate::api::schema::Method::WorkspaceMove(params))
+            if params.workspace_id == "ws_2" && params.insert_index == 0
+    ));
+    // A plain click only focuses.
+    assert!(drag(1, 1).is_none());
+}

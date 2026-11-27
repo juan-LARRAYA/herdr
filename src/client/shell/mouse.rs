@@ -676,6 +676,78 @@ impl ClientShellState {
         }
     }
 
+    /// Agent rows can be reordered only while the panel follows the spaces order.
+    fn agent_drop_target_at(&self, point: (u16, u16), source: &str) -> Option<String> {
+        if self.config.agent_panel_sort != crate::config::AgentPanelSortConfig::Spaces
+            || self.snapshot.as_deref()?.agent_view_label.is_some()
+        {
+            return None;
+        }
+        let (_, target) = self
+            .hits
+            .agents
+            .iter()
+            .find(|(rect, _)| super::contains(*rect, point))?;
+        self.agent_move_method(source, target)
+            .map(|_| target.clone())
+    }
+
+    /// Dropping an agent on another one gives it that position: agents of the same
+    /// space swap tab order, and agents of different spaces move the whole space.
+    fn agent_move_method(
+        &self,
+        source_pane_id: &str,
+        target_pane_id: &str,
+    ) -> Option<crate::api::schema::Method> {
+        let snapshot = self.snapshot.as_deref()?;
+        let agent = |pane_id: &str| {
+            snapshot
+                .agents
+                .iter()
+                .find(|agent| agent.pane_id == pane_id)
+        };
+        let source = agent(source_pane_id)?;
+        let target = agent(target_pane_id)?;
+        if source.workspace_id == target.workspace_id {
+            if source.tab_id == target.tab_id {
+                return None;
+            }
+            let tabs = snapshot
+                .tabs
+                .iter()
+                .filter(|tab| tab.workspace_id == source.workspace_id)
+                .collect::<Vec<_>>();
+            let from = tabs.iter().position(|tab| tab.tab_id == source.tab_id)?;
+            let to = tabs.iter().position(|tab| tab.tab_id == target.tab_id)?;
+            return Some(crate::api::schema::Method::TabMove(
+                crate::api::schema::TabMoveParams {
+                    tab_id: source.tab_id.clone(),
+                    insert_index: if to > from { to + 1 } else { to },
+                },
+            ));
+        }
+        let roots = snapshot
+            .workspaces
+            .iter()
+            .filter(|workspace| {
+                !workspace
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|worktree| worktree.is_linked_worktree)
+            })
+            .collect::<Vec<_>>();
+        let from = roots
+            .iter()
+            .position(|workspace| workspace.workspace_id == source.workspace_id)?;
+        let to = roots
+            .iter()
+            .position(|workspace| workspace.workspace_id == target.workspace_id)?;
+        let before = roots
+            .get(if to > from { to + 1 } else { to })
+            .map(|workspace| workspace.workspace_id.as_str());
+        self.workspace_move_method(&source.workspace_id, before)
+    }
+
     /// Routes mouse input through overlays, shell controls, and pane interactions.
     ///
     /// Hit-test order determines which overlapping control receives the event;
@@ -1192,6 +1264,17 @@ impl ClientShellState {
                     }
                     return;
                 }
+                Some(ClientChromeDrag::Agent { pane_id, .. }) => {
+                    let target = self.agent_drop_target_at(point, pane_id);
+                    if let Some(ClientChromeDrag::Agent {
+                        target: current, ..
+                    }) = self.chrome_drag.as_mut()
+                    {
+                        *current = target;
+                    }
+                    outcome.repaint = true;
+                    return;
+                }
                 Some(ClientChromeDrag::Tab { .. }) => {
                     let insert_index = self.tab_drop_index_at(point);
                     if let Some(ClientChromeDrag::Tab {
@@ -1216,6 +1299,22 @@ impl ClientShellState {
                     return;
                 }
                 None => {}
+            }
+            if let Some(press) = self.agent_press.as_ref() {
+                let delta = mouse
+                    .column
+                    .abs_diff(press.start_column)
+                    .max(mouse.row.abs_diff(press.start_row));
+                if delta >= 1 {
+                    if let Some(target) = self.agent_drop_target_at(point, &press.pane_id) {
+                        self.chrome_drag = Some(ClientChromeDrag::Agent {
+                            pane_id: press.pane_id.clone(),
+                            target: Some(target),
+                        });
+                        outcome.repaint = true;
+                    }
+                }
+                return;
             }
             if let Some(press) = self.workspace_press.as_ref() {
                 let delta = mouse
@@ -1256,10 +1355,20 @@ impl ClientShellState {
             }
         }
         if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+            self.agent_press = None;
             if let Some(drag) = self.chrome_drag.take() {
                 self.workspace_press = None;
                 self.tab_press = None;
                 match drag {
+                    ClientChromeDrag::Agent { pane_id, .. } => {
+                        let method = self
+                            .agent_drop_target_at(point, &pane_id)
+                            .and_then(|target| self.agent_move_method(&pane_id, &target));
+                        if let Some(method) = method {
+                            self.push_endpoint_method(method, outcome);
+                        }
+                        outcome.repaint = true;
+                    }
                     ClientChromeDrag::Tab {
                         tab_id,
                         workspace_id,
@@ -1939,6 +2048,7 @@ impl ClientShellState {
                 let previous_pane_click = self.last_pane_click.take();
                 self.workspace_press = None;
                 self.tab_press = None;
+                self.agent_press = None;
                 self.chrome_drag = None;
                 // The toggle is painted over the agent scrollbar's last cell.
                 if super::contains(self.hits.sidebar_toggle, point) {
@@ -2170,6 +2280,12 @@ impl ClientShellState {
                     .find(|(rect, _)| super::contains(*rect, point))
                     .map(|(_, pane_id)| pane_id.clone());
                 if let Some(pane_id) = agent_pane_id {
+                    // The click focuses right away; moving with the button held reorders.
+                    self.agent_press = Some(ClientAgentPress {
+                        pane_id: pane_id.clone(),
+                        start_column: mouse.column,
+                        start_row: mouse.row,
+                    });
                     self.push_endpoint_method(
                         crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
                             pane_id,

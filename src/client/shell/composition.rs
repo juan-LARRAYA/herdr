@@ -235,6 +235,19 @@ impl ClientShellState {
                 workspace_drop_indicator_row,
             },
         );
+        if let Some(ClientChromeDrag::Agent {
+            target: Some(target),
+            ..
+        }) = &self.chrome_drag
+        {
+            if let Some((rect, _)) = self.hits.agents.iter().find(|(_, id)| id == target) {
+                for y in rect.y..rect.bottom() {
+                    if let Some(cell) = buffer.cell_mut((rect.x, y)) {
+                        cell.set_symbol("▌").set_fg(self.config.palette.accent);
+                    }
+                }
+            }
+        }
         self.hits.panes = surface
             .panes
             .iter()
