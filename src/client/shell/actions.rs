@@ -899,10 +899,18 @@ impl ClientShellState {
                 }))
             }
             KeybindAction::PreviousAgent | KeybindAction::NextAgent => {
-                let agents = super::agent_sidebar::ordered_agent_pane_ids(
+                let order = super::agent_sidebar::ordered_agent_pane_ids(
                     snapshot,
                     self.config.agent_panel_sort,
                 );
+                let agents = order
+                    .iter()
+                    .filter(|pane_id| {
+                        Some(pane_id.as_str()) == snapshot.focused_pane_id.as_deref()
+                            || !self.config.minimized.contains_pane(snapshot, pane_id)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
                 if agents.is_empty() {
                     return None;
                 }
@@ -925,7 +933,8 @@ impl ClientShellState {
                     .iter()
                     .any(|(_, visible_pane_id)| visible_pane_id == &pane_id)
                 {
-                    self.agent_scroll = next.min(self.hits.agent_max_scroll);
+                    let row = order.iter().position(|id| id == &pane_id).unwrap_or(next);
+                    self.agent_scroll = row.min(self.hits.agent_max_scroll);
                 }
                 Some(Method::PaneFocus(PaneTarget { pane_id }))
             }
@@ -955,12 +964,27 @@ impl ClientShellState {
                 } else {
                     1
                 };
-                let next = (current as isize + delta).rem_euclid(entries.len() as isize) as usize;
-                let workspace_id = snapshot.workspaces[entries[next].index]
-                    .workspace_id
-                    .clone();
+                let count = entries.len() as isize;
+                let (workspace, entry_tab) = (1..=count).find_map(|step| {
+                    let next = (current as isize + delta * step).rem_euclid(count) as usize;
+                    let workspace = &snapshot.workspaces[entries[next].index];
+                    self.config
+                        .minimized
+                        .workspace_entry_tab(snapshot, workspace)
+                        .map(|tab_id| (workspace, tab_id))
+                })?;
+                let workspace_id = workspace.workspace_id.clone();
+                let method = if entry_tab == workspace.active_tab_id {
+                    Method::WorkspaceFocus(WorkspaceTarget {
+                        workspace_id: workspace_id.clone(),
+                    })
+                } else {
+                    Method::TabFocus(TabTarget {
+                        tab_id: entry_tab.to_owned(),
+                    })
+                };
                 self.reveal_workspace(&workspace_id);
-                Some(Method::WorkspaceFocus(WorkspaceTarget { workspace_id }))
+                Some(method)
             }
             KeybindAction::SwitchTab(index) => {
                 let tabs = snapshot
@@ -977,6 +1001,10 @@ impl ClientShellState {
                     .tabs
                     .iter()
                     .filter(|tab| tab.workspace_id == focused_workspace)
+                    .filter(|tab| {
+                        Some(&tab.tab_id) == focused_tab.as_ref()
+                            || !self.config.minimized.contains(snapshot, &tab.tab_id)
+                    })
                     .collect::<Vec<_>>();
                 let focused_tab = focused_tab?;
                 let current = tabs.iter().position(|tab| tab.tab_id == focused_tab)?;

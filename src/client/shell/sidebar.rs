@@ -175,6 +175,7 @@ pub(crate) fn render_collapsed_sidebar(
         if let Some(style) = config
             .attention
             .style(agent.agent_status, agent.focused, palette)
+            .filter(|_| !config.minimized.contains(snapshot, &agent.tab_id))
         {
             buffer.set_style(rect, style);
         }

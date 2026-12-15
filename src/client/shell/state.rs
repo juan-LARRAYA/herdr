@@ -25,6 +25,7 @@ pub(crate) struct ClientShellConfig {
     pub(super) hide_tab_bar: bool,
     pub(super) attention_blink: bool,
     pub(super) attention: super::attention::AttentionHighlight,
+    pub(super) minimized: super::minimized_tabs::MinimizedTabs,
     pub(super) spaces: SpacesSidebarConfig,
     pub(super) agents: crate::config::AgentsSidebarConfig,
     pub(super) agent_panel_sort: crate::config::AgentPanelSortConfig,
@@ -533,6 +534,8 @@ pub(super) enum ClientContextMenuAction {
     RemoveWorktree,
     ToggleGroup,
     NewTab,
+    MinimizeTab,
+    RestoreTab,
     RenamePane,
     ClearPaneName,
     SwapWithFocusedPane,
@@ -556,6 +559,8 @@ pub(super) enum ClientContextMenuTarget {
     Tab {
         tab_id: String,
         workspace_id: String,
+        /// `None` where minimizing is unavailable.
+        minimized: Option<bool>,
     },
     Pane {
         pane_id: String,
@@ -967,6 +972,7 @@ pub(crate) struct ClientShellState {
     pub(super) visible_endpoint_notice: Option<ClientVisibleEndpointNotice>,
     pub(super) outer_focused: Option<bool>,
     pub(super) attention_blink_deadline: Option<std::time::Instant>,
+    pub(super) minimized_last_focus: Option<String>,
     pub(super) ascii_input_source_active: bool,
     pub(super) pending_input_source_changes: Vec<bool>,
     pub(super) host_appearance: Option<crate::terminal_theme::HostAppearance>,
@@ -1038,6 +1044,8 @@ impl ClientShellState {
         } else {
             sidebar_section_split.clamp(0.1, 0.9)
         };
+        config.minimized =
+            super::minimized_tabs::MinimizedTabs::from_preferences(preferences.minimized_tabs);
         if let Some(sort) = preferences.agent_panel_sort {
             config.agent_panel_sort = sort;
         }
@@ -1141,6 +1149,7 @@ impl ClientShellState {
             visible_endpoint_notice: None,
             outer_focused: None,
             attention_blink_deadline: None,
+            minimized_last_focus: None,
             ascii_input_source_active: false,
             pending_input_source_changes: Vec::new(),
             host_appearance: None,

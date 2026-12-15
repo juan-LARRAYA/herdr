@@ -23,7 +23,11 @@ pub(crate) fn render_tab_bar(
         .collect::<Vec<_>>();
     let desired_widths = tabs
         .iter()
-        .map(|tab| {
+        .enumerate()
+        .map(|(index, tab)| {
+            if shown_minimized(snapshot, config, tab) {
+                return display_width(&minimized_label(index));
+            }
             let label = tab_label(tab);
             display_width(&label).saturating_add(4).max(MIN_TAB_WIDTH)
         })
@@ -92,7 +96,12 @@ pub(crate) fn render_tab_bar(
     let mut first_visible = None;
     let mut last_visible = None;
     for (index, tab) in tabs.iter().enumerate().skip(*tab_scroll) {
-        let name = tab_label(tab);
+        let minimized = shown_minimized(snapshot, config, tab);
+        let name = if minimized {
+            minimized_label(index)
+        } else {
+            tab_label(tab)
+        };
         let desired = desired_widths[index];
         let remaining = tab_right.saturating_sub(x);
         let width = desired.min(remaining);
@@ -114,10 +123,14 @@ pub(crate) fn render_tab_bar(
         } else {
             Style::default().fg(palette.overlay0).bg(palette.surface0)
         };
-        let style = config
-            .attention
-            .style(tab.agent_status, tab.focused, palette)
-            .unwrap_or(style);
+        let style = if minimized {
+            Style::default().fg(palette.overlay0).bg(palette.panel_bg)
+        } else {
+            config
+                .attention
+                .style(tab.agent_status, tab.focused, palette)
+                .unwrap_or(style)
+        };
         let padding = width.saturating_sub(display_width(&name));
         let left = padding / 2;
         let text = format!(
@@ -373,6 +386,19 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
         start -= 1;
     }
     start
+}
+
+/// The focused tab keeps its full label even when nothing else could take the focus.
+fn shown_minimized(
+    snapshot: &ClientShellSnapshot,
+    config: &ClientShellConfig,
+    tab: &ClientShellTab,
+) -> bool {
+    !tab.focused && config.minimized.contains(snapshot, &tab.tab_id)
+}
+
+fn minimized_label(index: usize) -> String {
+    format!(" {} ", index + 1)
 }
 
 fn tab_label(tab: &ClientShellTab) -> String {

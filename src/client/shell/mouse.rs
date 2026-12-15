@@ -1355,7 +1355,17 @@ impl ClientShellState {
             }
         }
         if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
-            self.agent_press = None;
+            let agent_press = self.agent_press.take();
+            if self.chrome_drag.is_none() && agent_press.is_some() {
+                if let Some(tab_id) = self
+                    .agent_tab_at(point)
+                    .filter(|tab_id| self.tab_is_minimized(tab_id))
+                {
+                    self.open_tab_context_menu(tab_id, mouse.column, mouse.row);
+                    outcome.repaint = true;
+                    return;
+                }
+            }
             if let Some(drag) = self.chrome_drag.take() {
                 self.workspace_press = None;
                 self.tab_press = None;
@@ -1483,6 +1493,11 @@ impl ClientShellState {
                 return;
             }
             if let Some(press) = self.tab_press.take() {
+                if self.tab_is_minimized(&press.tab_id) {
+                    self.open_tab_context_menu(press.tab_id, mouse.column, mouse.row);
+                    outcome.repaint = true;
+                    return;
+                }
                 self.push_endpoint_method(
                     crate::api::schema::Method::TabFocus(crate::api::schema::TabTarget {
                         tab_id: press.tab_id,
@@ -1957,7 +1972,8 @@ impl ClientShellState {
                     .tabs
                     .iter()
                     .find(|(rect, _)| super::contains(*rect, point))
-                    .map(|(_, tab_id)| tab_id.clone());
+                    .map(|(_, tab_id)| tab_id.clone())
+                    .or_else(|| self.agent_tab_at(point));
                 if let Some(tab_id) = tab_id {
                     self.open_tab_context_menu(tab_id, mouse.column, mouse.row);
                     outcome.repaint = true;
@@ -2270,6 +2286,16 @@ impl ClientShellState {
                     self.tab_press = Some(tab_press);
                     return;
                 }
+                if !self.hits.endpoint_agents.is_empty() {
+                    if let Some(tab_id) = self
+                        .agent_tab_at(point)
+                        .filter(|tab_id| self.tab_is_minimized(tab_id))
+                    {
+                        self.open_tab_context_menu(tab_id, mouse.column, mouse.row);
+                        outcome.repaint = true;
+                        return;
+                    }
+                }
                 if self.handle_endpoint_agent_click(point, outcome) {
                     return;
                 }
@@ -2286,6 +2312,13 @@ impl ClientShellState {
                         start_column: mouse.column,
                         start_row: mouse.row,
                     });
+                    // A minimized agent asks before opening; see the button release.
+                    if self
+                        .agent_tab_at(point)
+                        .is_some_and(|tab_id| self.tab_is_minimized(&tab_id))
+                    {
+                        return;
+                    }
                     self.push_endpoint_method(
                         crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
                             pane_id,

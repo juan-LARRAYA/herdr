@@ -61,6 +61,7 @@ impl ClientShellState {
                 .then_some(self.config.agent_panel_sort),
             collapsed_groups,
             remote_collapsed_groups,
+            minimized_tabs: self.config.minimized.to_preferences(),
         };
         if let Err(error) = preferences::store(path, preferences) {
             self.set_endpoint_error(error);
@@ -129,6 +130,7 @@ impl ClientShellConfig {
             hide_tab_bar: config.ui.hide_tab_bar,
             attention_blink: config.ui.attention_blink,
             attention: Default::default(),
+            minimized: Default::default(),
             spaces: config.ui.sidebar.spaces.clone(),
             agents: config.ui.sidebar.agents.clone(),
             agent_panel_sort: config.ui.agent_panel_sort,

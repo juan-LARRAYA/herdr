@@ -45,11 +45,24 @@ impl ClientContextMenuOverlay {
                     Action::ToggleGroup,
                 ),
             ],
-            ClientContextMenuTarget::Tab { .. } => vec![
-                item("New tab", Action::NewTab),
-                item("Rename", Action::Rename),
+            ClientContextMenuTarget::Tab {
+                minimized: Some(true),
+                ..
+            } => vec![
+                item("Restore", Action::RestoreTab),
                 item("Close", Action::Close),
             ],
+            ClientContextMenuTarget::Tab { minimized, .. } => {
+                let mut items = vec![
+                    item("New tab", Action::NewTab),
+                    item("Rename", Action::Rename),
+                    item("Close", Action::Close),
+                ];
+                if minimized.is_some() {
+                    items.push(item("Minimize", Action::MinimizeTab));
+                }
+                items
+            }
             ClientContextMenuTarget::Pane {
                 source_pane_id,
                 has_manual_label,
@@ -133,8 +146,12 @@ impl ClientShellState {
         };
         self.overlay = Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
             target: ClientContextMenuTarget::Tab {
-                tab_id,
+                minimized: self
+                    .active_endpoint_id
+                    .is_local()
+                    .then(|| self.tab_is_minimized(&tab_id)),
                 workspace_id: tab.workspace_id.clone(),
+                tab_id,
             },
             x,
             y,
@@ -200,6 +217,7 @@ impl ClientShellState {
             ClientContextMenuTarget::Tab {
                 tab_id,
                 workspace_id,
+                ..
             } => self.activate_tab_context_action(tab_id, workspace_id, action, outcome),
             ClientContextMenuTarget::Pane {
                 pane_id,
@@ -288,6 +306,13 @@ impl ClientShellState {
     ) {
         use crate::api::schema::{Method, TabTarget};
 
+        if action == ClientContextMenuAction::MinimizeTab {
+            self.minimize_tab(tab_id, outcome);
+            return;
+        }
+        if action == ClientContextMenuAction::RestoreTab {
+            self.restore_tab(&tab_id, outcome);
+        }
         self.push_endpoint_method(
             Method::TabFocus(TabTarget {
                 tab_id: tab_id.clone(),

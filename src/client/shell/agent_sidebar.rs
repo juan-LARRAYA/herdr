@@ -14,6 +14,7 @@ pub(super) struct AgentRow {
     pub(super) pane_id: String,
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) focused: bool,
+    pub(super) minimized: bool,
     pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
 }
 
@@ -411,12 +412,48 @@ pub(super) fn agent_row(
         },
         state_text,
     );
+    let minimized = !agent.focused && config.minimized.contains(snapshot, &agent.tab_id);
+    let rows = if minimized {
+        vec![minimized_agent_tokens(snapshot, agent, tab)]
+    } else {
+        rows
+    };
     Some(AgentRow {
+        minimized,
         pane_id: agent.pane_id.clone(),
         status: agent.agent_status,
         focused: agent.focused,
         rows,
     })
+}
+
+/// One quiet line: state icon, tab position and conversation title.
+fn minimized_agent_tokens(
+    snapshot: &ClientShellSnapshot,
+    agent: &crate::protocol::ClientShellAgent,
+    tab: Option<&ClientShellTab>,
+) -> Vec<crate::ui::ResolvedToken> {
+    let position = snapshot
+        .tabs
+        .iter()
+        .filter(|tab| tab.workspace_id == agent.workspace_id)
+        .position(|tab| tab.tab_id == agent.tab_id)
+        .map_or(0, |index| index + 1);
+    let title = agent
+        .terminal_title_stripped
+        .as_deref()
+        .or(tab.map(|tab| tab.label.as_str()))
+        .unwrap_or_default();
+    [
+        crate::ui::ResolvedTokenKind::StateIcon,
+        crate::ui::ResolvedTokenKind::Custom(format!("{position}. {title}")),
+    ]
+    .into_iter()
+    .map(|kind| crate::ui::ResolvedToken {
+        kind,
+        style: Default::default(),
+    })
+    .collect()
 }
 
 pub(super) fn highlight_agent_row(
@@ -425,6 +462,9 @@ pub(super) fn highlight_agent_row(
     row: &AgentRow,
     config: &ClientShellConfig,
 ) {
+    if row.minimized {
+        return;
+    }
     if let Some(style) = config
         .attention
         .style(row.status, row.focused, &config.palette)

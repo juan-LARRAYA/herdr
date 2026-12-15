@@ -23,6 +23,7 @@ mod graphics;
 mod input;
 mod input_source;
 mod link_hover;
+mod minimized_tabs;
 mod mobile;
 mod mouse;
 mod notification_policy;

@@ -108,6 +108,7 @@ fn agent_rows_use_the_highlight_across_their_full_height() {
         pane_id: "pane_2".into(),
         status: AgentStatus::Blocked,
         focused: false,
+        minimized: false,
         rows: Vec::new(),
     };
     let area = Rect::new(0, 0, 12, 3);

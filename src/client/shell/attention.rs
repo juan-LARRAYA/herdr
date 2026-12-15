@@ -63,11 +63,17 @@ impl ClientShellState {
             snapshot
                 .agents
                 .iter()
-                .any(|agent| highlight.wants(agent.agent_status, agent.focused))
+                .any(|agent| {
+                    highlight.wants(agent.agent_status, agent.focused)
+                        && !self.config.minimized.contains(snapshot, &agent.tab_id)
+                })
                 || snapshot
                     .tabs
                     .iter()
-                    .any(|tab| highlight.wants(tab.agent_status, tab.focused))
+                    .any(|tab| {
+                        highlight.wants(tab.agent_status, tab.focused)
+                            && !self.config.minimized.contains(snapshot, &tab.tab_id)
+                    })
         };
         self.snapshot.as_deref().is_some_and(pending)
             || (self.endpoints.len() > 1
