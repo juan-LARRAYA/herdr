@@ -114,6 +114,10 @@ pub(crate) fn render_tab_bar(
         } else {
             Style::default().fg(palette.overlay0).bg(palette.surface0)
         };
+        let style = config
+            .attention
+            .style(tab.agent_status, tab.focused, palette)
+            .unwrap_or(style);
         let padding = width.saturating_sub(display_width(&name));
         let left = padding / 2;
         let text = format!(

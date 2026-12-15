@@ -80,6 +80,8 @@ pub(super) fn render_expanded(
                         .fg(config.palette.overlay0)
                         .add_modifier(Modifier::DIM),
                 );
+            } else {
+                super::agent_sidebar::highlight_agent_row(buffer, rect, &row.agent, config);
             }
             hits.endpoint_agents
                 .push((rect, row.endpoint_id.clone(), row.agent.pane_id.clone()));

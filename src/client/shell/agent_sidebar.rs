@@ -163,6 +163,7 @@ pub(super) fn render_agent_panel(
         |buffer, rect, row, hits| {
             hits.agents.push((rect, row.pane_id.clone()));
             render_agent_row(buffer, rect, row, config);
+            highlight_agent_row(buffer, rect, row, config);
         },
     );
 }
@@ -416,6 +417,20 @@ pub(super) fn agent_row(
         focused: agent.focused,
         rows,
     })
+}
+
+pub(super) fn highlight_agent_row(
+    buffer: &mut Buffer,
+    rect: Rect,
+    row: &AgentRow,
+    config: &ClientShellConfig,
+) {
+    if let Some(style) = config
+        .attention
+        .style(row.status, row.focused, &config.palette)
+    {
+        buffer.set_style(rect, style);
+    }
 }
 
 pub(super) fn render_agent_row(

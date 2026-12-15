@@ -172,6 +172,12 @@ pub(crate) fn render_collapsed_sidebar(
             status_icon(agent.agent_status, config.status_indicators),
             Style::default().fg(status_color(agent.agent_status, palette)),
         );
+        if let Some(style) = config
+            .attention
+            .style(agent.agent_status, agent.focused, palette)
+        {
+            buffer.set_style(rect, style);
+        }
         hits.agents.push((rect, pane_id));
     }
     hits.sidebar_toggle = if area.is_empty() || workspace_area.width == 0 {

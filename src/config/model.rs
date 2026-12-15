@@ -986,6 +986,8 @@ pub struct UiConfig {
     pub hide_tab_bar_when_single_tab: bool,
     /// Always hide the tab row; navigate tabs through the Agents panel and keybindings.
     pub hide_tab_bar: bool,
+    /// Blink tabs and agent rows that finished or need an answer until visited. Default: false.
+    pub attention_blink: bool,
     /// Desktop tab row placement. Default: top.
     pub tab_bar_position: TabBarPositionConfig,
     /// Ordered entries shown at the right edge of the desktop tab row. Empty by default.
@@ -1225,6 +1227,7 @@ impl Default for UiConfig {
             show_agent_labels_on_pane_borders: false,
             hide_tab_bar_when_single_tab: false,
             hide_tab_bar: false,
+            attention_blink: false,
             tab_bar_position: TabBarPositionConfig::Top,
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: " ".into(),
