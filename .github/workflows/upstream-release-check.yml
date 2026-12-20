@@ -1,0 +1,189 @@
+name: Upstream Release Check
+
+on:
+  schedule:
+    # Una vez por día (09:00 ART / 12:00 UTC). Sólo actúa si hay un release estable nuevo.
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  check-upstream-release:
+    if: github.repository == 'juan-LARRAYA/herdr'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      UPSTREAM_REPO: herdrdev/herdr
+      FORK_BRANCH: sidebar-section-split
+
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch fork branch
+        run: git fetch origin "${FORK_BRANCH}:refs/remotes/origin/${FORK_BRANCH}"
+
+      - name: Check latest stable upstream release
+        id: check
+        run: |
+          set -euo pipefail
+
+          RELEASE_JSON=$(gh api "repos/${UPSTREAM_REPO}/releases/latest")
+          LATEST_TAG=$(echo "$RELEASE_JSON" | jq -r '.tag_name')
+          RELEASE_URL=$(echo "$RELEASE_JSON" | jq -r '.html_url')
+          PUBLISHED_AT=$(echo "$RELEASE_JSON" | jq -r '.published_at')
+
+          CURRENT_VER=$(git show "origin/${FORK_BRANCH}:Cargo.toml" \
+            | python3 -c 'import re, sys; m = re.search(r"^version\s*=\s*\"([^\"]+)\"", sys.stdin.read(), re.M); print(m.group(1) if m else "0.0.0")')
+
+          echo "Fork (${FORK_BRANCH}) version: ${CURRENT_VER}"
+          echo "Upstream latest stable release: ${LATEST_TAG} (${PUBLISHED_AT})"
+
+          IS_NEWER=$(python3 - "$CURRENT_VER" "$LATEST_TAG" <<'PY'
+          import re, sys
+          def parse(v):
+              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)', v.strip())
+              return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+          cur, lat = parse(sys.argv[1]), parse(sys.argv[2])
+          print("true" if lat > cur else "false")
+          PY
+          )
+
+          if [ "$IS_NEWER" != "true" ]; then
+            echo "Already up to date (${CURRENT_VER} >= ${LATEST_TAG}). Nothing to do."
+            echo "should_notify=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          EXISTING=$(gh issue list \
+            --repo "${GITHUB_REPOSITORY}" \
+            --state all \
+            --label "upstream-release" \
+            --limit 100 \
+            --json title \
+            | jq --arg tag "$LATEST_TAG" '[.[] | select(.title | contains($tag))] | length')
+
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "An upstream-release issue for ${LATEST_TAG} already exists. Skipping."
+            echo "should_notify=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "should_notify=true" >> "$GITHUB_OUTPUT"
+          echo "latest_tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "current_ver=${CURRENT_VER}" >> "$GITHUB_OUTPUT"
+          echo "release_url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
+          echo "published_at=${PUBLISHED_AT}" >> "$GITHUB_OUTPUT"
+
+      - name: Try rebasing fork commits onto new release
+        if: steps.check.outputs.should_notify == 'true'
+        id: rebase
+        run: |
+          set -uo pipefail
+          LATEST_TAG="${{ steps.check.outputs.latest_tag }}"
+          CURRENT_VER="${{ steps.check.outputs.current_ver }}"
+          SYNC_BRANCH="sync/${LATEST_TAG}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "refs/tags/${LATEST_TAG}:refs/tags/${LATEST_TAG}"
+
+          if git rev-parse --verify "refs/tags/v${CURRENT_VER}" >/dev/null 2>&1 \
+             && git merge-base --is-ancestor "refs/tags/v${CURRENT_VER}" "origin/${FORK_BRANCH}"; then
+            BASE_COMMIT="refs/tags/v${CURRENT_VER}"
+          else
+            BASE_COMMIT=$(git merge-base HEAD "origin/${FORK_BRANCH}")
+          fi
+
+          git checkout -b "${SYNC_BRANCH}" "origin/${FORK_BRANCH}"
+
+          if git rebase --onto "${LATEST_TAG}" "${BASE_COMMIT}"; then
+            git push --force origin "HEAD:refs/heads/${SYNC_BRANCH}"
+            echo "status=clean" >> "$GITHUB_OUTPUT"
+            echo "sync_branch=${SYNC_BRANCH}" >> "$GITHUB_OUTPUT"
+          else
+            CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+            git rebase --abort || true
+            echo "status=conflict" >> "$GITHUB_OUTPUT"
+            echo "conflicts=${CONFLICTS}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open update issue for agent/user
+        if: steps.check.outputs.should_notify == 'true'
+        run: |
+          set -euo pipefail
+          LATEST_TAG="${{ steps.check.outputs.latest_tag }}"
+          CURRENT_VER="${{ steps.check.outputs.current_ver }}"
+          RELEASE_URL="${{ steps.check.outputs.release_url }}"
+          PUBLISHED_AT="${{ steps.check.outputs.published_at }}"
+          REBASE_STATUS="${{ steps.rebase.outputs.status }}"
+          SYNC_BRANCH="${{ steps.rebase.outputs.sync_branch }}"
+          CONFLICTS="${{ steps.rebase.outputs.conflicts }}"
+
+          gh label create "upstream-release" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --color "1d76db" \
+            --description "Nuevo release estable en herdrdev/herdr para actualizar el fork" \
+            --force >/dev/null 2>&1 || true
+
+          if [ "$REBASE_STATUS" = "clean" ]; then
+            BODY=$(cat <<EOF
+          Hay un nuevo release estable en \`${UPSTREAM_REPO}\`: **[${LATEST_TAG}](${RELEASE_URL})** (publicado ${PUBLISHED_AT}).
+          Tu fork (\`${FORK_BRANCH}\`) está en \`v${CURRENT_VER}\`.
+
+          ### Estado del rebase automático
+          ✅ **Aplicó limpio** sobre \`${LATEST_TAG}\` y quedó pusheado en la rama \`${SYNC_BRANCH}\`.
+
+          ### Pasos para actualizar (manual o por agente)
+          \`\`\`bash
+          cd /home/juan/src/herdr
+          git fetch origin "${SYNC_BRANCH}"
+          git checkout "${FORK_BRANCH}"
+          git reset --hard "origin/${SYNC_BRANCH}"
+          cargo test
+          cargo build --release
+          install -m 755 target/release/herdr ~/.local/bin/herdr
+          git push --force-with-lease origin "${FORK_BRANCH}"
+          /home/juan/Work/apps/apps-locales/herdr-agy-titulo/install
+          \`\`\`
+          EOF
+            )
+          else
+            BODY=$(cat <<EOF
+          Hay un nuevo release estable en \`${UPSTREAM_REPO}\`: **[${LATEST_TAG}](${RELEASE_URL})** (publicado ${PUBLISHED_AT}).
+          Tu fork (\`${FORK_BRANCH}\`) está en \`v${CURRENT_VER}\`.
+
+          ### Estado del rebase automático
+          ⚠️ **Hubo conflictos** al rebasar \`${FORK_BRANCH}\` sobre \`${LATEST_TAG}\`.
+          Archivos en conflicto: \`${CONFLICTS:-ver log del workflow}\`
+
+          ### Pasos para resolver y actualizar (por agente)
+          \`\`\`bash
+          cd /home/juan/src/herdr
+          git remote get-url upstream >/dev/null 2>&1 || git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --tags upstream
+          git checkout "${FORK_BRANCH}"
+          git rebase --onto "${LATEST_TAG}" "$(git merge-base origin/master HEAD)"
+          # resolver conflictos, luego:
+          cargo test
+          cargo build --release
+          install -m 755 target/release/herdr ~/.local/bin/herdr
+          git push --force-with-lease origin "${FORK_BRANCH}"
+          /home/juan/Work/apps/apps-locales/herdr-agy-titulo/install
+          \`\`\`
+          EOF
+            )
+          fi
+
+          gh issue create \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Upstream release ${LATEST_TAG}: actualizar fork" \
+            --label "upstream-release" \
+            --body "$BODY"
