@@ -4,6 +4,12 @@ use super::*;
 use crate::api::schema::AgentStatus;
 
 const BLINK_PHASE: std::time::Duration = std::time::Duration::from_millis(600);
+const SPINNER_PHASE: std::time::Duration = std::time::Duration::from_millis(120);
+const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+pub(super) fn working_spinner_glyph(frame: u8) -> &'static str {
+    SPINNER_FRAMES[(frame as usize) % SPINNER_FRAMES.len()]
+}
 
 /// Presentation phase read by the chrome renderers. Only the client timer changes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,5 +88,38 @@ impl ClientShellState {
                     .iter()
                     .filter_map(|endpoint| endpoint.snapshot.as_deref())
                     .any(pending))
+    }
+
+    pub(crate) fn tick_working_spinner(&mut self, now: std::time::Instant) -> bool {
+        if !self.any_agent_working() {
+            self.working_spinner_deadline = None;
+            return false;
+        }
+        if self
+            .working_spinner_deadline
+            .is_none_or(|deadline| now >= deadline)
+        {
+            self.config.working_spinner_frame =
+                self.config.working_spinner_frame.wrapping_add(1) % (SPINNER_FRAMES.len() as u8);
+            self.working_spinner_deadline = Some(now + SPINNER_PHASE);
+            return true;
+        }
+        false
+    }
+
+    fn any_agent_working(&self) -> bool {
+        let working = |snapshot: &ClientShellSnapshot| {
+            snapshot
+                .agents
+                .iter()
+                .any(|agent| agent.agent_status == AgentStatus::Working)
+        };
+        self.snapshot.as_deref().is_some_and(working)
+            || (self.endpoints.len() > 1
+                && self
+                    .endpoints
+                    .iter()
+                    .filter_map(|endpoint| endpoint.snapshot.as_deref())
+                    .any(working))
     }
 }

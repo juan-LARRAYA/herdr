@@ -63,7 +63,7 @@ fn wrap_text_lines(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     lines
 }
 
-/// Parte en varias filas las filas de un solo token de texto (el titulo de la conversacion).
+/// Parte en varias filas las filas con un titulo largo (fila 0 con icono + titulo, o fila de un solo token).
 pub(super) fn wrap_agent_rows(
     rows: &[Vec<crate::ui::ResolvedToken>],
     width: usize,
@@ -72,22 +72,40 @@ pub(super) fn wrap_agent_rows(
     let text_width = width.saturating_sub(3);
     let mut out = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        if index > 0 && row.len() == 1 {
-            let text = match &row[0].kind {
+        let title_pos = if index == 0
+            && row.len() == 2
+            && matches!(row[0].kind, K::StateIcon)
+        {
+            Some(1)
+        } else if index > 0 && row.len() == 1 {
+            Some(0)
+        } else {
+            None
+        };
+        if let Some(pos) = title_pos {
+            let text = match &row[pos].kind {
                 K::TerminalTitle(t) | K::Pane(t) | K::Agent(t) | K::Custom(t) => Some(t.clone()),
                 _ => None,
             };
             if let Some(text) = text {
                 if display_width(&text) > text_width {
-                    for line in wrap_text_lines(&text, text_width, MAX_TITLE_LINES) {
-                        let mut tok = row[0].clone();
-                        tok.kind = match &row[0].kind {
+                    for (line_idx, line) in
+                        wrap_text_lines(&text, text_width, MAX_TITLE_LINES)
+                            .into_iter()
+                            .enumerate()
+                    {
+                        let mut tok = row[pos].clone();
+                        tok.kind = match &row[pos].kind {
                             K::TerminalTitle(_) => K::TerminalTitle(line),
                             K::Pane(_) => K::Pane(line),
                             K::Agent(_) => K::Agent(line),
                             _ => K::Custom(line),
                         };
-                        out.push(vec![tok]);
+                        if pos == 1 && line_idx == 0 {
+                            out.push(vec![row[0].clone(), tok]);
+                        } else {
+                            out.push(vec![tok]);
+                        }
                     }
                     continue;
                 }
@@ -386,10 +404,20 @@ pub(super) fn agent_row(
         .cloned()
         .collect::<HashMap<_, _>>();
     let tokens = agent.tokens.iter().cloned().collect::<HashMap<_, _>>();
-    let state_text = labels
+    let base_state_text = labels
         .get(status_text(agent.agent_status))
         .map(String::as_str)
         .unwrap_or_else(|| sidebar_status_text(agent.agent_status));
+    let animated_state_text;
+    let state_text = if agent.agent_status == crate::api::schema::AgentStatus::Working {
+        animated_state_text = format!(
+            "{} {base_state_text}",
+            super::attention::working_spinner_glyph(config.working_spinner_frame)
+        );
+        animated_state_text.as_str()
+    } else {
+        base_state_text
+    };
     let canonical_agent = agent
         .agent
         .as_deref()

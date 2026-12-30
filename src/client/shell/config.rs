@@ -130,6 +130,7 @@ impl ClientShellConfig {
             hide_tab_bar: config.ui.hide_tab_bar,
             attention_blink: config.ui.attention_blink,
             attention: Default::default(),
+            working_spinner_frame: 0,
             minimized: Default::default(),
             spaces: config.ui.sidebar.spaces.clone(),
             agents: config.ui.sidebar.agents.clone(),
