@@ -18,7 +18,7 @@ pub(super) struct AgentRow {
     pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
 }
 
-const MAX_TITLE_LINES: usize = 3;
+const MAX_TITLE_LINES: usize = 1;
 
 fn wrap_text_lines(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     let width = width.max(1);
